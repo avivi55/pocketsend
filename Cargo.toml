@@ -1,0 +1,51 @@
+[package]
+name = "pocketsend"
+version = "0.1.0"
+edition = "2021"
+license = "WTFPL"
+
+[lib]
+name = "pocketsend"
+path = "src/lib.rs"
+
+[[bin]]
+name = "pocketsend"
+path = "src/main.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "fs", "io-util", "macros", "signal"] }
+tokio-util = "0.7"
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+hyper = { version = "1", features = ["http1", "client", "server"] }
+hyper-util = { version = "0.1", features = ["tokio", "server", "server-auto", "http1", "service"] }
+http-body-util = "0.1"
+tower = "0.5"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
+rcgen = { version = "0.13", default-features = false, features = ["crypto", "ring", "pem"] }
+rustls-pemfile = "2"
+socket2 = { version = "0.5", features = ["all"] }
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+hex = "0.4"
+uuid = { version = "1", features = ["v4"] }
+bytes = "1"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }
+
+[target.'cfg(all(target_os = "linux", target_arch = "arm"))'.dependencies]
+libloading = "0.8"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

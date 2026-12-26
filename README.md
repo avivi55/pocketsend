@@ -31,6 +31,16 @@ This is shamefully a vibe-coded project, but it works so 🤷‍♂️.
 
 > **Tip:** If your router blocks UDP multicast, add your PocketBook manually in LocalSend using the IP address shown on screen (port `53317`, HTTPS). Startup diagnostics are written to `applications/pocketsend.log`.
 
+## Custom App Icons
+
+Pre-made grayscale and inverted icons are included in [`assets/icons/`](assets/icons/):
+`desktop_app_pocketsend.bmp` & `desktop_app_pocketsend_f.bmp` (`55×55`, 8-bit grayscale BMP)
+
+> [!NOTE]
+> These icons are derived from the [LocalSend](https://github.com/localsend/localsend) logo (`Copyright 2022-2026 Tien Nam Do`), licensed under the [Apache License 2.0](assets/icons/LICENSE-APACHE-2.0). Modifications: recolored to high-contrast black-on-white grayscale and pixel-inverted white-on-black, trimmed, and resized/centered to `55×55` 8-bit uncompressed BMP for PocketBook e-ink displays (see [`assets/icons/NOTICE`](assets/icons/NOTICE)).
+
+To set them up on your PocketBook, follow the guide in [PocketBook-Desktop-and-App-Customizations](https://github.com/FrameXX/PocketBook-Desktop-and-App-Customizations).
+
 ## Build & Test
 
 ```bash
@@ -43,3 +53,8 @@ just host-run
 # Cross-compile for ARMv7 glibc 2.23, patch execstack for libinkview.so, check ABI, and package dist/pocketsend.app
 just package-app
 ```
+
+## License
+
+- Application source code: [WTFPL](LICENSE) (Version 2).
+- Derived icon assets in [`assets/icons/`](assets/icons/): [Apache License 2.0](assets/icons/LICENSE-APACHE-2.0) — see [`assets/icons/NOTICE`](assets/icons/NOTICE) for copyright attribution and statement of changes.

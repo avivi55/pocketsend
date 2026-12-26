@@ -1,0 +1,36 @@
+NOTICE — Derived LocalSend Logo Icons
+
+The icon files in this directory are derived from the LocalSend logo:
+  Source: https://github.com/localsend/localsend (app/assets/img/logo-512.png)
+
+Copyright 2022-2026 Tien Nam Do
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use these icon files except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+A copy of the Apache License, Version 2.0 is included in LICENSE-APACHE-2.0
+in this directory.
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+---
+
+Statement of Changes (2026-12-26)
+
+- desktop_app_pocketsend.bmp:
+  Converted the original teal LocalSend logo PNG (app/assets/img/logo-512.png)
+  to a high-contrast black-on-white 8-bit uncompressed grayscale Windows BMP,
+  trimmed transparent padding, resized proportionally to 49x49, and centered
+  on a 55x55 canvas for PocketBook e-ink displays.
+
+- desktop_app_pocketsend_f.bmp:
+  Pixel-inverted white-on-black variant of desktop_app_pocketsend.bmp (55x55,
+  8-bit uncompressed grayscale Windows BMP) for PocketBook focused/inverted
+  icon state.

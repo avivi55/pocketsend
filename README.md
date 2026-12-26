@@ -3,6 +3,9 @@
 A standalone native LocalSend v2 receiver for stock PocketBook e-readers, written in Rust.
 This is shamefully a vibe-coded project, but it works so 🤷‍♂️.
 
+> [!WARNING]
+> This app has only been tested on a **PocketBook Verse (PB629)**. It may behave differently or require adjustments on other PocketBook models or firmware versions.
+
 ## Previews
 
 | Idle | Folder Picker | Incoming Request | Transfer Flow |

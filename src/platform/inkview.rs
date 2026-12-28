@@ -9,6 +9,7 @@
 use std::cell::RefCell;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::net::Ipv4Addr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::ptr;
 use std::time::{Duration, Instant};
@@ -16,10 +17,12 @@ use std::time::{Duration, Instant};
 use libloading::os::unix::Library as UnixLibrary;
 use libloading::Library;
 use tokio::sync::oneshot;
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 
 use crate::bridge::{ApprovalDecision, FilePreview, UiEvent};
-use crate::platform::{format_bytes, progress_percent, FolderBrowser, RefreshThrottler};
+use crate::platform::{
+    format_bytes, is_book_file, is_mounted_dir, progress_percent, FolderBrowser, RefreshThrottler,
+};
 use crate::receiver::config::AppConfig;
 use crate::receiver::discovery::{detect_local_ipv4, DEFAULT_PORT};
 use crate::receiver::storage;
@@ -61,6 +64,10 @@ const DGRAY: c_int = 0x555555;
 const LGRAY: c_int = 0xaaaaaa;
 const WHITE: c_int = 0xffffff;
 
+// InkView IPC request constants (verified from PB629 cloud_book_loader.app)
+const REQ_OPENBOOK: c_int = 84; // 0x54
+const SCAN_REQUEST_TIMEOUT_MS: c_int = 2000;
+
 type IvHandler = extern "C" fn(ev_type: c_int, par1: c_int, par2: c_int) -> c_int;
 type IvTimerProc = extern "C" fn();
 
@@ -89,6 +96,9 @@ type FnQueryNetwork = unsafe extern "C" fn() -> c_int;
 type FnKeepNetwork = unsafe extern "C" fn() -> c_int;
 type FnSetAutoPowerOff = unsafe extern "C" fn(c_int);
 type FnGetDeviceModel = unsafe extern "C" fn() -> *const c_char;
+type FnFindTaskByAppName = unsafe extern "C" fn(*const c_char) -> c_int;
+type FnSendRequestTo =
+    unsafe extern "C" fn(c_int, c_int, *const c_void, c_int, c_int, c_int) -> c_int;
 
 struct InkViewApi {
     _lib: Library,
@@ -117,6 +127,8 @@ struct InkViewApi {
     keep_network: Option<FnKeepNetwork>,
     set_auto_power_off: Option<FnSetAutoPowerOff>,
     get_device_model: Option<FnGetDeviceModel>,
+    find_task_by_app_name: Option<FnFindTaskByAppName>,
+    send_request_to: Option<FnSendRequestTo>,
 }
 
 unsafe fn load_req<T: Copy>(lib: &Library, sym: &[u8]) -> Result<T, String> {
@@ -199,6 +211,8 @@ impl InkViewApi {
                 keep_network: load_opt(&lib, b"KeepNetwork\0"),
                 set_auto_power_off: load_opt(&lib, b"SetAutoPowerOff\0"),
                 get_device_model: load_opt(&lib, b"GetDeviceModel\0"),
+                find_task_by_app_name: load_opt(&lib, b"FindTaskByAppName\0"),
+                send_request_to: load_opt(&lib, b"SendRequestTo\0"),
                 _lib: lib,
             })
         }
@@ -245,6 +259,71 @@ impl InkViewApi {
         if let Some(f) = self.close_app {
             f();
         }
+    }
+
+    unsafe fn trigger_library_scan(&self, dir: &Path) {
+        let (Some(find_task), Some(send_request_to)) =
+            (self.find_task_by_app_name, self.send_request_to)
+        else {
+            warn!(
+                dir = %dir.display(),
+                "FindTaskByAppName or SendRequestTo unavailable; skipping library scan"
+            );
+            return;
+        };
+
+        let candidates = [
+            "/ebrmain/bin/scanner.app",
+            "/ebrmain/cramfs/bin/scanner.app",
+            "scanner.app",
+        ];
+        let mut found: Option<(&str, c_int)> = None;
+        for name in candidates {
+            let Ok(c_name) = CString::new(name) else {
+                continue;
+            };
+            let task = find_task(c_name.as_ptr());
+            if task >= 0 {
+                found = Some((name, task));
+                break;
+            }
+        }
+
+        let Some((matched_name, task)) = found else {
+            warn!(
+                dir = %dir.display(),
+                "scanner.app task not found; skipping library scan"
+            );
+            return;
+        };
+
+        let mut param_bytes = Vec::with_capacity(6 + dir.as_os_str().as_bytes().len());
+        param_bytes.extend_from_slice(b"-scan:");
+        param_bytes.extend_from_slice(dir.as_os_str().as_bytes());
+
+        let Ok(len) = c_int::try_from(param_bytes.len()) else {
+            warn!(
+                dir = %dir.display(),
+                "skipping library scan; parameter length exceeds c_int"
+            );
+            return;
+        };
+
+        let rc = send_request_to(
+            task,
+            REQ_OPENBOOK,
+            param_bytes.as_ptr().cast::<c_void>(),
+            len,
+            0,
+            SCAN_REQUEST_TIMEOUT_MS,
+        );
+        info!(
+            scanner = matched_name,
+            task,
+            rc,
+            dir = %dir.display(),
+            "sent library scan IPC request to scanner.app"
+        );
     }
 }
 
@@ -316,7 +395,7 @@ impl LayoutMetrics {
 }
 
 fn default_pocketbook_save_dir() -> PathBuf {
-    if Path::new(DEFAULT_SD_SAVE_DIR).is_dir() {
+    if is_mounted_dir(Path::new(DEFAULT_SD_SAVE_DIR)) {
         PathBuf::from(DEFAULT_SD_SAVE_DIR)
     } else {
         PathBuf::from(FALLBACK_INTERNAL_SAVE_DIR)
@@ -325,11 +404,13 @@ fn default_pocketbook_save_dir() -> PathBuf {
 
 fn pocketbook_storage_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
-    for candidate in [SD_STORAGE_ROOT, INTERNAL_STORAGE_ROOT] {
-        let p = PathBuf::from(candidate);
-        if p.is_dir() {
-            roots.push(p);
-        }
+    let sd = PathBuf::from(SD_STORAGE_ROOT);
+    if is_mounted_dir(&sd) {
+        roots.push(sd);
+    }
+    let internal = PathBuf::from(INTERNAL_STORAGE_ROOT);
+    if internal.is_dir() {
+        roots.push(internal);
     }
     if roots.is_empty() {
         roots.push(PathBuf::from(SD_STORAGE_ROOT));
@@ -436,6 +517,7 @@ struct InkViewApp {
     progress_text_rect: Option<Rect>,
     progress_bar_rect: Option<Rect>,
     throttler: RefreshThrottler,
+    pending_scan_dirs: Vec<PathBuf>,
     exiting: bool,
 }
 
@@ -462,6 +544,7 @@ impl InkViewApp {
             progress_text_rect: None,
             progress_bar_rect: None,
             throttler: RefreshThrottler::new(),
+            pending_scan_dirs: Vec::new(),
             exiting: false,
         }
     }
@@ -626,6 +709,27 @@ impl InkViewApp {
         "PocketBook".to_string()
     }
 
+    fn record_saved_file(&mut self, path: &Path) {
+        if is_book_file(path) {
+            let dir = path
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| self.save_dir.clone());
+            if !self.pending_scan_dirs.contains(&dir) {
+                self.pending_scan_dirs.push(dir);
+            }
+        } else {
+            debug!(path = %path.display(), "ignoring non-book file for library scan");
+        }
+    }
+
+    fn flush_pending_scans(&mut self) {
+        let dirs: Vec<PathBuf> = self.pending_scan_dirs.drain(..).collect();
+        for dir in dirs {
+            unsafe { self.api.trigger_library_scan(&dir) };
+        }
+    }
+
     fn schedule_poll_timer(&self) {
         if self.exiting {
             return;
@@ -712,11 +816,15 @@ impl InkViewApp {
                         progress_dirty = true;
                     }
                 }
+                UiEvent::FileSaved { path } => {
+                    self.record_saved_file(&path);
+                }
                 UiEvent::TransferComplete {
                     files_saved,
                     save_dir,
                 } => {
                     self.throttler.reset_progress();
+                    self.flush_pending_scans();
                     self.view = ViewState::Notice {
                         title: "Transfer Complete".to_string(),
                         message: format!("Saved {files_saved} file(s) to {}", save_dir.display()),
@@ -725,6 +833,7 @@ impl InkViewApp {
                 }
                 UiEvent::TransferCancelled => {
                     self.throttler.reset_progress();
+                    self.flush_pending_scans();
                     self.status = "Transfer cancelled".to_string();
                     self.view = ViewState::Idle;
                     need_full_draw = true;
@@ -1027,7 +1136,17 @@ impl InkViewApp {
         }
         if let Some(mut worker) = self.worker.take() {
             worker.shutdown_and_join(SHUTDOWN_TIMEOUT);
+            let mut saved_paths = Vec::new();
+            while let Ok(ev) = worker.ui_rx.try_recv() {
+                if let UiEvent::FileSaved { path } = ev {
+                    saved_paths.push(path);
+                }
+            }
+            for path in saved_paths {
+                self.record_saved_file(&path);
+            }
         }
+        self.flush_pending_scans();
         let _ = storage::cleanup_part_files(&self.save_dir);
         unsafe {
             if let Some(set_auto_off) = self.api.set_auto_power_off {

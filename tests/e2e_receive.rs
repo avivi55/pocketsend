@@ -99,6 +99,7 @@ async fn e2e_receive_info_register_upload_verify_mismatch_and_cancel() {
     let ui_task = tokio::spawn(async move {
         let mut approved = 0usize;
         let mut completed = 0usize;
+        let mut saved_paths = Vec::new();
         while let Some(ev) = ui_rx.recv().await {
             match ev {
                 UiEvent::IncomingRequest {
@@ -112,13 +113,16 @@ async fn e2e_receive_info_register_upload_verify_mismatch_and_cancel() {
                     };
                     let _ = responder.send(decision);
                 }
+                UiEvent::FileSaved { path } => {
+                    saved_paths.push(path);
+                }
                 UiEvent::TransferComplete { .. } => {
                     completed += 1;
                 }
                 _ => {}
             }
         }
-        (approved, completed)
+        (approved, completed, saved_paths)
     });
 
     // 1. GET /api/localsend/v2/info
@@ -399,7 +403,37 @@ async fn e2e_receive_info_register_upload_verify_mismatch_and_cancel() {
     assert!(!save_dir.path().join("newdef.epub").exists());
 
     worker.shutdown_and_join(Duration::from_secs(2));
-    let (approved, completed) = ui_task.await.expect("ui task");
+    let (approved, completed, saved_paths) = ui_task.await.expect("ui task");
     assert_eq!(approved, 5);
     assert_eq!(completed, 3);
+    assert_eq!(saved_paths.len(), 3);
+    let expected_saved = [
+        std::fs::canonicalize(save_dir.path())
+            .expect("canon save")
+            .join("novel.epub"),
+        std::fs::canonicalize(custom_dir.path())
+            .expect("canon custom")
+            .join("oneoff.epub"),
+        std::fs::canonicalize(new_default_dir.path())
+            .expect("canon new default")
+            .join("newdef.epub"),
+    ];
+    for expected in &expected_saved {
+        assert!(
+            saved_paths.contains(expected),
+            "expected saved path {} in {:?}",
+            expected.display(),
+            saved_paths
+        );
+    }
+    assert!(
+        !saved_paths
+            .iter()
+            .any(|p| p.file_name().and_then(|n| n.to_str()) == Some("corrupt.epub"))
+    );
+    assert!(
+        !saved_paths
+            .iter()
+            .any(|p| p.file_name().and_then(|n| n.to_str()) == Some("aborted.epub"))
+    );
 }

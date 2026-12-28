@@ -78,3 +78,59 @@ package-app: build-armv7 check-abi
     cp "{{binary}}" "{{app_out}}"
     chmod +x "{{app_out}}"
     ls -lh "{{app_out}}"
+
+# Clone and build katadelos/eink-emulator (uses HTTPS for QEMU submodule)
+emu-setup:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ ! -d ".eink-emulator/.git" ]; then
+        git clone https://github.com/katadelos/eink-emulator.git .eink-emulator
+    fi
+    git -C .eink-emulator config submodule.qemu.url https://github.com/katadelos/qemu.git
+    if [ ! -d ".eink-emulator/qemu/.git" ] && [ ! -f ".eink-emulator/qemu/.git" ]; then
+        git -C .eink-emulator submodule update --init --depth 1 qemu
+    fi
+    ./.eink-emulator/eink build
+
+# Import an official PocketBook firmware ZIP or SWUPDATE.BIN into eink-emulator
+emu-import firmware model="pocketbook-629":
+    ./.eink-emulator/eink import "{{firmware}}" --model "{{model}}"
+
+# Create a persistent PocketBook instance in eink-emulator
+emu-create name="pb629" model="pocketbook-629" *ARGS:
+    ./.eink-emulator/eink create "{{name}}" --model "{{model}}" {{ARGS}}
+
+# Build pocketsend.app, repair FAT32 UDISK if dirty, and copy it into applications/pocketsend.app
+emu-deploy name="pb629": package-app
+    python3 scripts/emu_disk.py deploy "{{name}}" "{{app_out}}"
+
+# Repair and verify the FAT32 UDISK partition on a stopped emulator instance
+emu-fsck name="pb629":
+    python3 scripts/emu_disk.py fsck "{{name}}"
+
+# Print applications/pocketsend.log from a stopped emulator instance
+emu-log name="pb629":
+    python3 scripts/emu_disk.py log "{{name}}"
+
+# Launch an emulator instance with TCP 127.0.0.1:53317 forwarded to guest port 53317
+emu-run name="pb629" *ARGS:
+    #!/usr/bin/env python3
+    import os, shlex, subprocess, sys
+    name = "{{name}}"
+    extra_args = shlex.split("{{ARGS}}")
+    res = subprocess.run(
+        ["./.eink-emulator/eink", "run", name, "--dry-run", *extra_args],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    lines = [l for l in res.stdout.splitlines() if l.strip()]
+    if not lines:
+        raise SystemExit("ERROR: eink run --dry-run returned no command")
+    cmd = shlex.split(lines[-1])
+    fwd = "hostfwd=tcp:127.0.0.1:53317-:53317"
+    for i in range(len(cmd) - 1):
+        if cmd[i] == "-netdev" and cmd[i + 1].startswith("user,id=wifi") and fwd not in cmd[i + 1]:
+            cmd[i + 1] = cmd[i + 1] + "," + fwd
+            break
+    os.execv(cmd[0], cmd)

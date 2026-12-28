@@ -54,6 +54,45 @@ just host-run
 just package-app
 ```
 
+## Emulating with eink-emulator
+
+You can test `pocketsend.app` on stock PocketBook firmware using [katadelos/eink-emulator](https://github.com/katadelos/eink-emulator) (defaulting to PocketBook Verse `pocketbook-629`).
+
+1. **Install/build the emulator** (cloned into `.eink-emulator/`, gitignored):
+   ```bash
+   just emu-setup
+   ```
+2. **Import official PocketBook firmware** (download the official update `.zip` or `SWUPDATE.BIN` for your model from PocketBook Support):
+   ```bash
+   just emu-import /path/to/sw_20260902_U629_6.11.2020_user.zip
+   ```
+3. **Create the emulator instance**:
+   ```bash
+   just emu-create
+   ```
+4. **Build and deploy `dist/pocketsend.app`** (make sure the emulator is stopped first):
+   ```bash
+   just emu-deploy
+   ```
+5. **Run the emulator** (forwards `127.0.0.1:53317` to guest TCP port `53317`):
+   ```bash
+   just emu-run
+   ```
+
+Inside the emulator, open Wi-Fi settings and connect to the open `PocketBook-QEMU` access point, then launch **Applications → pocketsend**. Because UDP multicast discovery does not cross QEMU user-mode networking, add the device manually in LocalSend at `127.0.0.1` port `53317` (HTTPS). When no SD card is mounted at `/mnt/ext2`, `pocketsend` automatically saves to `/mnt/ext1/LocalSend/`.
+
+Closing the QEMU window directly leaves `/mnt/ext1` unmounted (dirty), which can trigger a PocketBook "File system error" popup on the next boot. To shut down cleanly, run `poweroff` in the emulator's serial console; if you already see the error, stop QEMU and repair the image with:
+
+```bash
+just emu-fsck
+```
+
+(`just emu-deploy` also runs this check/repair automatically.) After stopping the emulator, inspect logs with:
+
+```bash
+just emu-log
+```
+
 ## License
 
 - Application source code: [WTFPL](LICENSE) (Version 2).

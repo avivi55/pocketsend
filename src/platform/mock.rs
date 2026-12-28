@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::bridge::{ApprovalDecision, UiEvent};
-use crate::platform::{format_bytes, progress_percent, RefreshThrottler};
+use crate::platform::{format_bytes, is_book_file, progress_percent, RefreshThrottler};
 use crate::receiver::config::AppConfig;
 use crate::receiver::discovery::DEFAULT_PORT;
 use crate::receiver::storage;
@@ -353,6 +353,16 @@ pub fn run(default_config_dir: PathBuf) {
                             format_bytes(session_bytes_received),
                             format_bytes(session_total_bytes)
                         );
+                    }
+                }
+                UiEvent::FileSaved { path } => {
+                    if is_book_file(&path) {
+                        println!(
+                            "Book saved (would trigger scanner.app on parent dir): {}",
+                            path.display()
+                        );
+                    } else {
+                        println!("File saved: {}", path.display());
                     }
                 }
                 UiEvent::TransferComplete {

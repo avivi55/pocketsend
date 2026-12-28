@@ -121,6 +121,69 @@ pub fn format_bytes(bytes: u64) -> String {
     }
 }
 
+/// Returns `true` if `mounts` (in `/proc/mounts` format) contains an exact mount point `target`.
+pub fn proc_mounts_contains_target(mounts: &str, target: &str) -> bool {
+    mounts.lines().any(|line| {
+        line.split_ascii_whitespace()
+            .nth(1)
+            .is_some_and(|mount_point| {
+                let decoded = mount_point.replace("\\040", " ");
+                decoded == target
+            })
+    })
+}
+
+/// Returns `true` if `path` is an existing directory and appears as a mount point in
+/// `/proc/mounts`. If `/proc/mounts` cannot be read, falls back to `path.is_dir()`.
+pub fn is_mounted_dir(path: &Path) -> bool {
+    if !path.is_dir() {
+        return false;
+    }
+    let Some(target) = path.to_str() else {
+        return true;
+    };
+    match fs::read_to_string("/proc/mounts") {
+        Ok(contents) => proc_mounts_contains_target(&contents, target),
+        Err(_) => true,
+    }
+}
+
+/// Returns `true` if `path` has a book, document, or comic extension supported by PocketBook.
+pub fn is_book_file(path: &Path) -> bool {
+    let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    let lower_name = file_name.to_ascii_lowercase();
+    if lower_name.ends_with(".fb2.zip") && lower_name.len() > ".fb2.zip".len() {
+        return true;
+    }
+
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "epub"
+            | "pdf"
+            | "fb2"
+            | "djvu"
+            | "mobi"
+            | "azw"
+            | "azw3"
+            | "prc"
+            | "txt"
+            | "rtf"
+            | "doc"
+            | "docx"
+            | "chm"
+            | "htm"
+            | "html"
+            | "cbr"
+            | "cbz"
+            | "acsm"
+    )
+}
+
 /// Pure-Rust directory browser confined strictly inside one or more allowed storage roots
 /// (e.g. `/mnt/ext2` SD Card and `/mnt/ext1` Internal storage).
 ///
@@ -481,5 +544,71 @@ mod tests {
         assert!(browser.enter(&ext1_canon));
         assert_eq!(browser.current_dir(), Some(ext1_canon.as_path()));
         assert!(browser.is_at_root_boundary());
+    }
+
+    #[test]
+    fn is_book_file_matches_pocketbook_formats() {
+        for book in [
+            "novel.epub",
+            "PAPER.PDF",
+            "/mnt/ext2/Books/book.fb2",
+            "/mnt/ext2/Books/archive.FB2.ZIP",
+            "scan.djvu",
+            "kindle.mobi",
+            "kindle.azw",
+            "kindle.azw3",
+            "old.prc",
+            "notes.txt",
+            "essay.rtf",
+            "legacy.doc",
+            "modern.docx",
+            "manual.chm",
+            "page.htm",
+            "page.html",
+            "comic.cbr",
+            "manga.CBZ",
+            "drm.acsm",
+        ] {
+            assert!(is_book_file(Path::new(book)), "expected book: {book}");
+        }
+
+        for non_book in [
+            "photo.png",
+            "cover.jpg",
+            "archive.zip",
+            "config.json",
+            "novel.epub.part",
+            ".epub",
+            ".fb2.zip",
+            "README",
+            "",
+        ] {
+            assert!(
+                !is_book_file(Path::new(non_book)),
+                "expected non-book: {non_book}"
+            );
+        }
+    }
+
+    #[test]
+    fn proc_mounts_detects_mounted_sd_card() {
+        let with_sd = "\
+/dev/mmcblk0p7 / ext4 ro,relatime 0 0
+/dev/mmcblk0p1 /mnt/ext1 vfat rw,relatime 0 0
+/dev/mmcblk1p1 /mnt/ext2 vfat rw,relatime 0 0
+/dev/mmcblk2p1 /mnt/ext20 vfat rw,relatime 0 0
+";
+        assert!(proc_mounts_contains_target(with_sd, "/mnt/ext2"));
+        assert!(proc_mounts_contains_target(with_sd, "/mnt/ext1"));
+
+        let without_sd = "\
+/dev/mmcblk0p7 / ext4 ro,relatime 0 0
+/dev/mmcblk0p1 /mnt/ext1 vfat rw,relatime 0 0
+/dev/mmcblk2p1 /mnt/ext20 vfat rw,relatime 0 0
+";
+        assert!(!proc_mounts_contains_target(without_sd, "/mnt/ext2"));
+        assert!(proc_mounts_contains_target(without_sd, "/mnt/ext1"));
+        assert!(!proc_mounts_contains_target(without_sd, "/mnt/ext"));
+        assert!(!proc_mounts_contains_target("", "/mnt/ext2"));
     }
 }

@@ -701,11 +701,24 @@ async fn handle_upload(
     match writer.finalize(expected_sha256.as_deref(), &state.rename_lock) {
         Ok(saved_path) => {
             info!(path = %saved_path.display(), bytes = file_received, "file upload saved");
+            tokio::select! {
+                _ = state.shutdown.cancelled() => {}
+                _ = tokio::time::timeout(
+                    Duration::from_millis(500),
+                    state.ui_tx.send(UiEvent::FileSaved { path: saved_path }),
+                ) => {}
+            }
             if let Some(files_saved) = mark_file_completed(&state, &session_id, &file_id) {
-                state.ui_tx.try_send(UiEvent::TransferComplete {
-                    files_saved,
-                    save_dir: session_save_dir,
-                });
+                tokio::select! {
+                    _ = state.shutdown.cancelled() => {}
+                    _ = tokio::time::timeout(
+                        Duration::from_millis(500),
+                        state.ui_tx.send(UiEvent::TransferComplete {
+                            files_saved,
+                            save_dir: session_save_dir,
+                        }),
+                    ) => {}
+                }
             }
             StatusCode::OK.into_response()
         }

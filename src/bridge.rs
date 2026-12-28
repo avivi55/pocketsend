@@ -72,6 +72,9 @@ pub enum UiEvent {
         session_bytes_received: u64,
         session_total_bytes: u64,
     },
+    FileSaved {
+        path: PathBuf,
+    },
     TransferComplete {
         files_saved: usize,
         save_dir: PathBuf,
